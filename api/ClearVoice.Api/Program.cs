@@ -206,6 +206,23 @@ try
     // ── Application services ─────────────────────────────────────────────────
     builder.Services.AddScoped<AuditService>();
 
+    // ── Transcription ─────────────────────────────────────────────────────────
+    builder.Services.Configure<TranscriptionOptions>(
+        builder.Configuration.GetSection("Transcription"));
+    var transcriptionOpts = builder.Configuration
+        .GetSection("Transcription").Get<TranscriptionOptions>()
+        ?? new TranscriptionOptions();
+
+    // Typed HttpClient for the Python transcription service
+    builder.Services.AddHttpClient("TranscriptionService", client =>
+    {
+        client.BaseAddress = new Uri(transcriptionOpts.ServiceUrl);
+        client.Timeout     = TimeSpan.FromMinutes(10); // large files can take a while
+    });
+
+    // Background worker — polls TranscriptionJobs table and dispatches to Python
+    builder.Services.AddHostedService<TranscriptionWorker>();
+
     // ── OpenAPI / Swagger ────────────────────────────────────────────────────
     builder.Services.AddEndpointsApiExplorer();
     builder.Services.AddSwaggerGen(c =>

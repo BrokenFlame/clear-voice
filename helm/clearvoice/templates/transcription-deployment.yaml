@@ -1,0 +1,108 @@
+{{- $t := .Values.transcription }}
+{{- if $t.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "clearvoice.fullname" . }}-transcription
+  labels:
+    {{- include "clearvoice.labels" . | nindent 4 }}
+    app.kubernetes.io/component: transcription
+spec:
+  # Single replica — Whisper is stateful (model loaded in memory).
+  # For throughput, scale horizontally and use a proper job queue (SQS etc).
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "clearvoice.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: transcription
+  template:
+    metadata:
+      labels:
+        {{- include "clearvoice.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: transcription
+    spec:
+      serviceAccountName: {{ include "clearvoice.fullname" . }}-transcription
+      {{- if $t.gpu.enabled }}
+      # GPU node selector — requires NVIDIA device plugin on cluster
+      nodeSelector:
+        nvidia.com/gpu: "true"
+      tolerations:
+        - key: nvidia.com/gpu
+          operator: Exists
+          effect: NoSchedule
+      {{- end }}
+      containers:
+        - name: transcription
+          image: "{{ .Values.global.imageRegistry }}/{{ $t.image.repository }}:{{ $t.image.tag }}"
+          imagePullPolicy: {{ $t.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8001
+              protocol: TCP
+          env:
+            - name: DEVICE
+              value: {{ $t.gpu.enabled | ternary "cuda:0" "cpu" | quote }}
+            - name: WHISPER_MODEL
+              value: {{ $t.whisperModel | quote }}
+            - name: API_CALLBACK_URL
+              value: "http://{{ include "clearvoice.fullname" . }}-api"
+            - name: S3_BUCKET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "clearvoice.fullname" . }}-secrets
+                  key: s3-bucket-name
+            - name: S3_REGION
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "clearvoice.fullname" . }}-secrets
+                  key: s3-region
+            - name: HF_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "clearvoice.fullname" . }}-secrets
+                  key: hf-token
+            - name: API_INTERNAL_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "clearvoice.fullname" . }}-secrets
+                  key: transcription-internal-key
+          resources:
+            {{- toYaml $t.resources | nindent 12 }}
+          {{- if $t.gpu.enabled }}
+          # Request one GPU
+          # resources.limits must also be set in values.yaml for GPU nodes
+          {{- end }}
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8001
+            initialDelaySeconds: 30    # models are baked in — fast startup
+            periodSeconds: 30
+            failureThreshold: 5
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8001
+            initialDelaySeconds: 30
+            periodSeconds: 15
+{{- end }}
+
+---
+{{- if $t.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "clearvoice.fullname" . }}-transcription
+  labels:
+    {{- include "clearvoice.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - port: 80
+      targetPort: 8001
+      protocol: TCP
+      name: http
+  selector:
+    {{- include "clearvoice.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: transcription
+{{- end }}

@@ -501,3 +501,51 @@ cost:
   # RDS Reserved Instances
   rds:
     reservedInstanceTerm: "1-year"
+
+# ── Transcription service ─────────────────────────────────────────────────────
+transcription:
+  enabled: true
+
+  image:
+    repository: clearvoice/transcription
+    tag: "1.0.0"
+    pullPolicy: IfNotPresent
+
+  # Whisper model size.
+  # This MUST match the model fetched by download_models.py before the image
+  # was built — the model is baked in and cannot be changed at runtime.
+  #   tiny   ~39M params   — fastest, lowest accuracy
+  #   base   ~74M params   — lightweight dev/demo
+  #   small  ~244M params  — good production balance
+  #   medium ~769M params  — high accuracy (default, recommended)
+  #   large  ~1.5B params  — best accuracy, requires GPU
+  whisperModel: medium
+
+  # GPU acceleration.
+  # To enable:
+  #   1. Rebuild the image with: --build-arg TORCH_EXTRA_INDEX=https://download.pytorch.org/whl/cu121
+  #   2. Set gpu.enabled: true here
+  #   3. Ensure your cluster has NVIDIA device plugin installed
+  #   4. The DEVICE env var is set to cuda:0 automatically by the Helm template
+  gpu:
+    enabled: false   # ← flip to true for GPU (no code change needed)
+
+  resources:
+    # CPU config (default) — medium model needs ~4 GB RAM on CPU
+    requests:
+      cpu: 2000m
+      memory: 4Gi
+    limits:
+      cpu: 4000m
+      memory: 8Gi
+    # GPU config — uncomment when gpu.enabled: true
+    # limits:
+    #   nvidia.com/gpu: 1
+    #   memory: 8Gi
+
+  # No PVC needed — models are baked into the image.
+  # modelStorageSize is intentionally removed.
+
+  serviceAccount:
+    create: true
+    annotations: {}

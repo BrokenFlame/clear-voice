@@ -131,6 +131,20 @@ export class ApiService {
   // ── Helpers ───────────────────────────────────────────────────────────────
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  // ── Transcripts ────────────────────────────────────────────────────────────
+
+  getTranscript(fileId: string): Observable<TranscriptionResultResponse> {
+    return this.http.get<TranscriptionResultResponse>(
+      `${this.base}/api/finance/files/${fileId}/transcript`
+    );
+  }
+
+  retryTranscription(fileId: string): Observable<{ queued: boolean; fileId: string }> {
+    return this.http.post<{ queued: boolean; fileId: string }>(
+      `${this.base}/api/finance/files/${fileId}/transcript/retry`, {}
+    );
+  }
+
   private toParams(obj: any): HttpParams {
     let params = new HttpParams();
     for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
@@ -140,4 +154,30 @@ export class ApiService {
     }
     return params;
   }
+}
+
+// ── Transcription ─────────────────────────────────────────────────────────────
+
+export type TranscriptionStatus =
+  | 'NotStarted' | 'Pending' | 'Processing' | 'Completed' | 'Failed';
+
+export interface TranscriptSegment {
+  startSeconds: number;
+  endSeconds: number;
+  speaker: string;
+  text: string;
+}
+
+export interface TranscriptionResultResponse {
+  audioFileId: string;
+  originalFilename: string;
+  merchantId: string;
+  status: TranscriptionStatus;
+  fullText?: string;
+  segments?: TranscriptSegment[];
+  modelUsed?: string;
+  deviceUsed?: string;
+  durationSeconds?: number;
+  completedAt?: string;
+  errorMessage?: string;
 }

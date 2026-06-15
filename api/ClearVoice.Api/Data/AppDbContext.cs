@@ -7,6 +7,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
 {
     public DbSet<AudioFile> AudioFiles => Set<AudioFile>();
     public DbSet<AuditEvent> AuditEvents => Set<AuditEvent>();
+    public DbSet<TranscriptionJob> TranscriptionJobs => Set<TranscriptionJob>();
+    public DbSet<TranscriptionResult> TranscriptionResults => Set<TranscriptionResult>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
@@ -53,6 +55,34 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.HasIndex(x => x.UserId);
             e.HasIndex(x => x.MerchantId);
             e.HasIndex(x => x.EventType);
+        });
+
+        // ── TranscriptionJob ────────────────────────────────────────────────
+        model.Entity<TranscriptionJob>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasDefaultValueSql("gen_random_uuid()");
+            e.Property(x => x.Language).HasMaxLength(10).IsRequired();
+            e.Property(x => x.ErrorMessage).HasMaxLength(2000);
+            e.HasOne(x => x.AudioFile).WithMany().HasForeignKey(x => x.AudioFileId);
+            e.HasIndex(x => x.Status);
+            e.HasIndex(x => x.AudioFileId).IsUnique();
+        });
+
+        // ── TranscriptionResult ─────────────────────────────────────────────
+        model.Entity<TranscriptionResult>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasDefaultValueSql("gen_random_uuid()");
+            e.Property(x => x.FullText).IsRequired();
+            // Store segments as JSONB for efficient querying
+            e.Property(x => x.SegmentsJson)
+             .HasColumnType("jsonb")
+             .IsRequired();
+            e.Property(x => x.ModelUsed).HasMaxLength(50);
+            e.Property(x => x.DeviceUsed).HasMaxLength(20);
+            e.HasOne(x => x.AudioFile).WithMany().HasForeignKey(x => x.AudioFileId);
+            e.HasIndex(x => x.AudioFileId).IsUnique();
         });
     }
 }

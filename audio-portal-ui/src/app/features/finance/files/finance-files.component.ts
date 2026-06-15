@@ -6,11 +6,12 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { ApiService, AudioFileResponse, PagedResponse } from '../../../core/services/api.service';
+import { TranscriptLightboxComponent } from './transcript-lightbox.component';
 
 @Component({
   selector: 'cv-finance-files',
   standalone: true,
-  imports: [DatePipe, FormsModule, MatIconModule, MatButtonModule, MatDialogModule, MatSnackBarModule],
+  imports: [DatePipe, FormsModule, MatIconModule, MatButtonModule, MatDialogModule, MatSnackBarModule, TranscriptLightboxComponent],
   template: `
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;">
       <h1 class="cv-page-title" style="margin-bottom:0;">All recordings</h1>
@@ -88,6 +89,10 @@ import { ApiService, AudioFileResponse, PagedResponse } from '../../../core/serv
                       (click)="confirmDelete(f)">
                       <mat-icon style="font-size:14px;">delete</mat-icon>
                     </button>
+                    <button style="background:none;border:0.5px solid #b5d4f4;border-radius:6px;padding:5px 8px;cursor:pointer;font-size:13px;color:#2563a8;display:flex;align-items:center;gap:3px;font-family:'DM Sans',sans-serif;"
+                      (click)="openTranscript(f)" [title]="'View transcript'">
+                      <mat-icon style="font-size:14px;">subtitles</mat-icon>
+                    </button>
                   </div>
                 </td>
               </tr>
@@ -111,6 +116,17 @@ import { ApiService, AudioFileResponse, PagedResponse } from '../../../core/serv
         <audio #audioEl style="display:none;" controls></audio>
         <span class="cv-player-bar__time">{{ audioTime() }}</span>
       </div>
+    }
+
+    <!-- Transcript lightbox -->
+    @if (transcriptFileId()) {
+      <cv-transcript-lightbox
+        [fileId]="transcriptFileId()!"
+        [filename]="transcriptFilename()"
+        (click)="$event.stopPropagation()">
+      </cv-transcript-lightbox>
+      <!-- backdrop click closes it -->
+      <div style="position:fixed;inset:0;z-index:199;" (click)="closeTranscript()"></div>
     }
 
     <!-- Delete confirmation overlay -->
@@ -140,6 +156,8 @@ export class FinanceFilesComponent implements OnInit {
   private currentAudio: HTMLAudioElement | null = null;
 
   paged = signal<PagedResponse<AudioFileResponse> | null>(null);
+  transcriptFileId = signal<string | null>(null);
+  transcriptFilename = signal<string>('');
   loading = signal(true);
   searchTerm = '';
   filterMerchant = '';
@@ -231,5 +249,15 @@ export class FinanceFilesComponent implements OnInit {
     const m = Math.floor(s / 60);
     const sec = Math.floor(s % 60).toString().padStart(2, '0');
     return `${m}:${sec}`;
+  }
+
+  openTranscript(f: AudioFileResponse): void {
+    this.transcriptFileId.set(f.id);
+    this.transcriptFilename.set(f.originalFilename);
+  }
+
+  closeTranscript(): void {
+    this.transcriptFileId.set(null);
+    this.transcriptFilename.set('');
   }
 }

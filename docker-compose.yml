@@ -150,6 +150,9 @@ services:
       # MinIO credentials via AWS SDK env vars
       AWS_ACCESS_KEY_ID:     clearvoice
       AWS_SECRET_ACCESS_KEY: clearvoice_dev_secret
+      # Transcription service
+      Transcription__ServiceUrl:   http://transcription:8001
+      Transcription__InternalKey:  dev-internal-key
     ports:
       - "5000:5000"
     depends_on:
@@ -179,6 +182,57 @@ services:
       - "4200:8080"
     depends_on:
       - api
+
+  # ── Transcription service (Whisper medium + pyannote speaker diarization) ────
+  # Models are baked into the image at build time — no download on startup.
+  #
+  # BEFORE building this image, run:
+  #   cd transcription-service
+  #   python download_models.py --hf-token <your_hf_token>
+  #
+  # CPU build (default):
+  #   docker compose build transcription
+  #
+  # GPU build (NVIDIA CUDA 12.1):
+  #   docker compose build transcription \
+  #     --build-arg TORCH_EXTRA_INDEX=https://download.pytorch.org/whl/cu121
+  #
+  # Switch CPU→GPU at runtime: set DEVICE=cuda:0 (no rebuild needed if PyTorch
+  # was already built with CUDA support via the GPU build-arg above).
+  transcription:
+    build:
+      context: ./transcription-service
+      dockerfile: Dockerfile
+    platform: linux/amd64
+    environment:
+      # ── Compute ──────────────────────────────────────────────────────────────
+      DEVICE:            cpu          # cpu | cuda:0 | mps (Apple Silicon GPU, experimental)
+      WHISPER_MODEL:     medium       # must match the model fetched by download_models.py
+      # ── Callback ─────────────────────────────────────────────────────────────
+      API_CALLBACK_URL:  http://api:5000
+      API_INTERNAL_KEY:  dev-internal-key
+      # ── Storage ──────────────────────────────────────────────────────────────
+      S3_ENDPOINT:       http://minio:9000
+      S3_BUCKET:         clearvoice-recordings
+      S3_REGION:         us-east-1
+      AWS_ACCESS_KEY_ID: clearvoice
+      AWS_SECRET_ACCESS_KEY: clearvoice_dev_secret
+      # HF_TOKEN is NOT needed at runtime — pyannote is baked in.
+      # Leave it out of the running container entirely.
+    ports:
+      - "8001:8001"     # Exposed for local testing: http://localhost:8001/health
+    depends_on:
+      minio-init:
+        condition: service_completed_successfully
+      api:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8001/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s   # Models are baked in — startup is fast
+
 
 volumes:
   postgres_data:
