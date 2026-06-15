@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """
 download_models.py — run once before `docker compose build transcription`
-Downloads faster-whisper and pyannote model weights into models/
 
-Usage (via setup_venv.sh — recommended):
-    bash setup_venv.sh
+Usage (recommended — uses the venv created by setup_venv.sh):
+    cd transcription-service
+    bash setup_venv.sh          # creates venv AND runs this script
 
-Or manually from within the venv:
+Or manually from within the activated venv:
+    source .venv/bin/activate
     python download_models.py --hf-token <your_token>
 
 Models downloaded (~3.0 GB total):
-    models/whisper/          ~1.5 GB  faster-whisper medium (CTranslate2 format)
-    models/huggingface/hub/  ~1.5 GB  pyannote speaker-diarization-3.1 + dependencies
+    models/whisper/         ~1.5 GB   faster-whisper medium (CTranslate2 format)
+    models/huggingface/     ~1.5 GB   pyannote speaker-diarization-3.1 + sub-models
 """
 
 import argparse
@@ -19,6 +20,29 @@ import os
 import sys
 from pathlib import Path
 
+# ── Venv guard ────────────────────────────────────────────────────────────────
+# Warn loudly if run with system Python — faster-whisper almost certainly won't
+# be importable and the download will silently produce empty directories.
+_in_venv = (
+    hasattr(sys, "real_prefix")                          # virtualenv
+    or (hasattr(sys, "base_prefix") and sys.base_prefix != sys.prefix)  # venv / conda
+)
+if not _in_venv:
+    print("WARNING: You are not inside a virtual environment.")
+    print("  This script requires faster-whisper and pyannote to be installed.")
+    print("  Run via setup_venv.sh instead:")
+    print()
+    print("    bash setup_venv.sh")
+    print()
+    print("  Or activate the venv first:")
+    print("    source .venv/bin/activate")
+    print("    python download_models.py --hf-token <token>")
+    print()
+    response = input("Continue anyway? [y/N] ").strip().lower()
+    if response != "y":
+        sys.exit(1)
+
+# ── Args ──────────────────────────────────────────────────────────────────────
 parser = argparse.ArgumentParser(description="Download ClearVoice transcription models")
 parser.add_argument("--hf-token",      default=os.environ.get("HF_TOKEN", ""),
                     help="Hugging Face token (or set HF_TOKEN env var)")
@@ -31,9 +55,10 @@ args = parser.parse_args()
 
 if not args.hf_token and not args.skip_pyannote:
     print("ERROR: --hf-token required for pyannote speaker diarization.")
-    print("  Pass it via --hf-token, set HF_TOKEN in ../.env, or use --skip-pyannote")
+    print("  Pass via --hf-token, set HF_TOKEN in ../.env, or use --skip-pyannote")
     sys.exit(1)
 
+# ── Paths ─────────────────────────────────────────────────────────────────────
 SCRIPT_DIR  = Path(__file__).parent
 MODELS_DIR  = SCRIPT_DIR / "models"
 WHISPER_DIR = MODELS_DIR / "whisper"
@@ -42,6 +67,10 @@ HF_DIR      = MODELS_DIR / "huggingface"
 WHISPER_DIR.mkdir(parents=True, exist_ok=True)
 HF_DIR.mkdir(parents=True, exist_ok=True)
 
+# Point HF libraries at our local cache before any imports that trigger downloads
+os.environ["HF_HOME"]               = str(HF_DIR)
+os.environ["HUGGINGFACE_HUB_CACHE"] = str(HF_DIR / "hub")
+
 print(f"Output directory: {MODELS_DIR.resolve()}")
 print()
 
@@ -49,74 +78,87 @@ print()
 print(f"[1/2] Downloading faster-whisper '{args.whisper_model}' model (~1.5 GB)…")
 try:
     from faster_whisper import WhisperModel
+except ImportError:
+    print("ERROR: faster-whisper is not installed in the current Python environment.")
+    print("  Run this script via setup_venv.sh, or activate the venv first:")
+    print("    source .venv/bin/activate")
+    sys.exit(1)
 
-    model_dir = WHISPER_DIR / args.whisper_model
-    if model_dir.exists() and any(model_dir.iterdir()):
-        print(f"      Already exists at {model_dir} — skipping.")
+try:
+    # faster-whisper downloads into: <download_root>/models--Systran--faster-whisper-<name>/
+    # Check if that specific directory already has content.
+    hf_model_dir = WHISPER_DIR / f"models--Systran--faster-whisper-{args.whisper_model}"
+    if hf_model_dir.exists() and any(hf_model_dir.rglob("*.bin")):
+        size_mb = sum(f.stat().st_size for f in hf_model_dir.rglob("*") if f.is_file()) / 1e6
+        print(f"      Already exists ({size_mb:.0f} MB) — skipping.")
     else:
-        print(f"      Downloading to {model_dir}…")
-        # WhisperModel downloads the CTranslate2-format model on first load.
-        # We load it on CPU with int8 just to trigger the download, then discard it.
-        # download_root tells it where to save.
+        print(f"      Saving to {WHISPER_DIR}…")
+        # Loading the model triggers the download into download_root
         _ = WhisperModel(
             args.whisper_model,
             device="cpu",
             compute_type="int8",
             download_root=str(WHISPER_DIR),
         )
-        size_mb = sum(f.stat().st_size for f in model_dir.rglob("*") if f.is_file()) / 1e6
+        size_mb = sum(f.stat().st_size for f in hf_model_dir.rglob("*") if f.is_file()) / 1e6
+        if size_mb < 100:
+            print(f"ERROR: Model downloaded but appears incomplete ({size_mb:.0f} MB).")
+            print("  Delete models/whisper/ and try again.")
+            sys.exit(1)
         print(f"      ✓ faster-whisper {args.whisper_model} saved ({size_mb:.0f} MB)")
-
-except ImportError:
-    print("ERROR: faster-whisper not installed.")
-    print("  Run: pip install faster-whisper")
-    sys.exit(1)
 except Exception as e:
-    print(f"ERROR: {e}")
+    print(f"ERROR downloading Whisper: {e}")
     sys.exit(1)
 
 print()
 
 # ── 2. Download pyannote diarization models ───────────────────────────────────
 if args.skip_pyannote:
-    print("[2/2] Skipping pyannote — diarization disabled at runtime.")
+    print("[2/2] Skipping pyannote — diarization will be disabled at runtime.")
 else:
     print("[2/2] Downloading pyannote speaker diarization (~1.5 GB)…")
     print("      This pulls pyannote/speaker-diarization-3.1,")
-    print("      pyannote/segmentation-3.0, and speechbrain embeddings.")
+    print("      pyannote/segmentation-3.0, and speaker embeddings.")
     try:
         import torch
+        from huggingface_hub import login as hf_login
         from pyannote.audio import Pipeline
 
-        os.environ["HF_HOME"]               = str(HF_DIR)
-        os.environ["HUGGINGFACE_HUB_CACHE"] = str(HF_DIR / "hub")
+        # Log in via huggingface_hub — this works with all versions of both
+        # huggingface_hub and pyannote regardless of whether they expect
+        # 'token' or 'use_auth_token' in from_pretrained().
+        print("      Authenticating with Hugging Face…")
+        hf_login(token=args.hf_token, add_to_git_credential=False)
 
-        pipeline = Pipeline.from_pretrained(
-            "pyannote/speaker-diarization-3.1",
-            use_auth_token=args.hf_token,
-        )
+        print("      Downloading pipeline (this may take several minutes)…")
+        pipeline = Pipeline.from_pretrained("pyannote/speaker-diarization-3.1")
         print("      ✓ pyannote/speaker-diarization-3.1")
 
-        # Pre-warm to pull any lazy sub-models
+        # Pre-warm: run on a silent dummy clip to pull any lazily-loaded sub-models
         try:
-            import numpy as np
             dummy = {"waveform": torch.zeros(1, 16000), "sample_rate": 16000}
             pipeline(dummy)
         except Exception:
-            pass  # errors fine — just warming caches
+            pass  # expected to raise — we just want cache population
 
-        print("      ✓ pyannote models ready")
+        pyannote_mb = sum(
+            f.stat().st_size for f in HF_DIR.rglob("*") if f.is_file()
+        ) / 1e6
+        print(f"      ✓ pyannote models ready ({pyannote_mb:.0f} MB)")
 
-    except ImportError:
-        print("ERROR: pyannote.audio not installed. Run: pip install pyannote.audio torch")
+    except ImportError as e:
+        print(f"ERROR: Missing package — {e}")
+        print("  Run via setup_venv.sh to ensure all dependencies are installed.")
         sys.exit(1)
     except Exception as e:
         print(f"ERROR: {e}")
         print()
         print("Common causes:")
-        print("  • Invalid HF token — check https://huggingface.co/settings/tokens")
-        print("  • Licence not accepted — visit:")
-        print("    https://huggingface.co/pyannote/speaker-diarization-3.1")
+        print("  • Token invalid — check https://huggingface.co/settings/tokens")
+        print("  • Licence not accepted for pyannote/speaker-diarization-3.1")
+        print("    Visit: https://huggingface.co/pyannote/speaker-diarization-3.1")
+        print("  • Licence not accepted for pyannote/segmentation-3.0")
+        print("    Visit: https://huggingface.co/pyannote/segmentation-3.0")
         sys.exit(1)
 
 # ── Summary ───────────────────────────────────────────────────────────────────
@@ -124,13 +166,6 @@ print()
 total_mb = sum(f.stat().st_size for f in MODELS_DIR.rglob("*") if f.is_file()) / 1e6
 print("=" * 60)
 print(f"✓ Models ready  ({total_mb:.0f} MB total)")
-print()
-print("Top-level model directories:")
-for d in sorted(MODELS_DIR.rglob("*")):
-    if d.is_dir() and d.parent == MODELS_DIR or d.parent.parent == MODELS_DIR:
-        size = sum(f.stat().st_size for f in d.rglob("*") if f.is_file()) / 1e6
-        if size > 10:
-            print(f"  {d.relative_to(MODELS_DIR)}  ({size:.0f} MB)")
 print()
 print("Next step:")
 print("  cd .. && docker compose build transcription")
