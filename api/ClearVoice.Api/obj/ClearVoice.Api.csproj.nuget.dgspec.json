@@ -54,9 +54,13 @@
               "target": "Package",
               "version": "[3.7.*, )"
             },
-            "FluentValidation.AspNetCore": {
+            "AWSSDK.SecurityToken": {
               "target": "Package",
-              "version": "[11.*, )"
+              "version": "[3.7.*, )"
+            },
+            "AWSSDK.TranscribeService": {
+              "target": "Package",
+              "version": "[3.7.*, )"
             },
             "Microsoft.AspNetCore.Authentication.JwtBearer": {
               "target": "Package",

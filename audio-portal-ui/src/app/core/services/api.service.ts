@@ -13,6 +13,14 @@ export interface AudioFileResponse {
   originalFilename: string;
   sizeBytes: number;
   uploadedAt: string;
+  transcriptionStatus: 'pending' | 'in_progress' | 'completed' | 'failed';
+}
+
+export interface TranscriptResponse {
+  fileId: string;
+  originalFilename: string;
+  transcript: string;
+  completedAt?: string;
 }
 
 export interface AuditEventResponse {
@@ -119,6 +127,10 @@ export class ApiService {
 
   getPlaybackUrl(fileId: string): Observable<PresignedUrlResponse> {
     return this.http.get<PresignedUrlResponse>(`${this.base}/api/finance/files/${fileId}/playback-url`);
+  }
+
+  getTranscript(fileId: string): Observable<TranscriptResponse> {
+    return this.http.get<TranscriptResponse>(`${this.base}/api/finance/files/${fileId}/transcript`);
   }
 
   // ── Audit ─────────────────────────────────────────────────────────────────

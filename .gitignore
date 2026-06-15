@@ -28,9 +28,8 @@ yarn-debug.log*
 yarn-error.log*
 
 # .NET build artifacts
-bin/Debug/
-obj/Debug/
-api/ClearVoice.Api/obj/Debug/
+**/bin/
+**/obj/
 
 # macOS
 .DS_Store

@@ -3,6 +3,7 @@ using ClearVoice.Api.Data;
 using ClearVoice.Api.Models;
 using ClearVoice.Api.Services;
 using ClearVoice.Api.Services.Storage;
+using ClearVoice.Api.Services.Transcription;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
@@ -98,7 +99,8 @@ public static class ApiEndpoints
                 .Select(f => new AudioFileResponse(
                     f.Id, f.MerchantId,
                     f.UploadedByUserId, f.UploadedByUsername,
-                    f.OriginalFilename, f.SizeBytes, f.UploadedAt))
+                    f.OriginalFilename, f.SizeBytes, f.UploadedAt,
+                    f.TranscriptionStatus))
                 .ToListAsync();
 
             await audit.RecordAsync(AuditEventTypes.FileList, u.UserId(), u.Username(),
@@ -116,6 +118,7 @@ public static class ApiEndpoints
             AppDbContext db,
             IStorageProvider storage,
             AuditService audit,
+            ITranscriptionQueue transcriptionQueue,
             UploadOptions uploadOpts) =>
         {
             var u = ctx.User;
@@ -169,6 +172,7 @@ public static class ApiEndpoints
                 SizeBytes           = file.Length,
                 ContentType         = file.ContentType,
                 UploadedAt          = DateTimeOffset.UtcNow,
+                TranscriptionStatus = TranscriptionStatuses.Pending,
             };
 
             db.AudioFiles.Add(record);
@@ -182,6 +186,8 @@ public static class ApiEndpoints
                 filename: sanitizedName,
                 ipAddress: ctx.Connection.RemoteIpAddress?.ToString(),
                 detail: $"{file.Length} bytes");
+
+            transcriptionQueue.Enqueue(record.Id);
 
             return Results.Ok(new UploadCompleteResponse(
                 record.Id, record.OriginalFilename,
@@ -233,7 +239,8 @@ public static class ApiEndpoints
                 .Select(f => new AudioFileResponse(
                     f.Id, f.MerchantId,
                     f.UploadedByUserId, f.UploadedByUsername,
-                    f.OriginalFilename, f.SizeBytes, f.UploadedAt))
+                    f.OriginalFilename, f.SizeBytes, f.UploadedAt,
+                    f.TranscriptionStatus))
                 .ToListAsync();
 
             await audit.RecordAsync(AuditEventTypes.FileList, u.UserId(), u.Username(),
@@ -269,6 +276,36 @@ public static class ApiEndpoints
             return Results.Ok(new PresignedUrlResponse(url, expiresAt));
         })
         .WithName("GetPlaybackUrl")
+        .WithTags("Finance");
+
+        // GET /api/finance/files/{id}/transcript
+        grp.MapGet("/files/{id:guid}/transcript", async (
+            Guid id,
+            HttpContext ctx,
+            AppDbContext db,
+            AuditService audit) =>
+        {
+            var u = ctx.User;
+            var file = await db.AudioFiles.FindAsync(id);
+            if (file is null) return Results.NotFound();
+
+            if (file.TranscriptionStatus != TranscriptionStatuses.Completed || string.IsNullOrWhiteSpace(file.TranscriptionText))
+                return Results.Conflict(new { message = "Transcription is still pending." });
+
+            await audit.RecordAsync(AuditEventTypes.FileTranscriptionView,
+                u.UserId(), u.Username(),
+                merchantId: file.MerchantId,
+                fileId: id.ToString(),
+                filename: file.OriginalFilename,
+                ipAddress: ctx.Connection.RemoteIpAddress?.ToString());
+
+            return Results.Ok(new TranscriptResponse(
+                file.Id,
+                file.OriginalFilename,
+                file.TranscriptionText,
+                file.TranscriptionCompletedAt));
+        })
+        .WithName("GetTranscript")
         .WithTags("Finance");
 
         // DELETE /api/finance/files/{id}

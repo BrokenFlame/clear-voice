@@ -1,16 +1,15 @@
-import { Component, inject, signal, OnInit } from '@angular/core';
+import { Component, inject, signal, OnDestroy, OnInit } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { MatIconModule } from '@angular/material/icon';
 import { MatButtonModule } from '@angular/material/button';
-import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { ApiService, AudioFileResponse, PagedResponse } from '../../../core/services/api.service';
 
 @Component({
   selector: 'cv-finance-files',
   standalone: true,
-  imports: [DatePipe, FormsModule, MatIconModule, MatButtonModule, MatDialogModule, MatSnackBarModule],
+  imports: [DatePipe, FormsModule, MatIconModule, MatButtonModule, MatSnackBarModule],
   template: `
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;">
       <h1 class="cv-page-title" style="margin-bottom:0;">All recordings</h1>
@@ -42,11 +41,11 @@ import { ApiService, AudioFileResponse, PagedResponse } from '../../../core/serv
       </select>
     </div>
 
-    <div class="cv-card" style="border-radius:0 0 10px 10px;border-top:none;">
+    <div class="cv-card" style="border-radius:0 0 10px 10px;border-top:none;overflow-x:auto;">
       @if (loading()) {
         <div style="padding:32px;text-align:center;color:#9aa3b0;font-size:13px;">Loading…</div>
       } @else {
-        <table class="cv-table">
+        <table class="cv-table" style="min-width:800px;width:100%;">
           <thead>
             <tr>
               <th>File name</th>
@@ -54,6 +53,7 @@ import { ApiService, AudioFileResponse, PagedResponse } from '../../../core/serv
               <th>Uploaded</th>
               <th>Uploaded by</th>
               <th>Size</th>
+              <th>Transcription</th>
               <th>Actions</th>
             </tr>
           </thead>
@@ -77,6 +77,16 @@ import { ApiService, AudioFileResponse, PagedResponse } from '../../../core/serv
                   </span>
                 </td>
                 <td style="white-space:nowrap;">{{ formatBytes(f.sizeBytes) }}</td>
+                <td>
+                  @if (f.transcriptionStatus === 'completed') {
+                    <button style="background:none;border:0.5px solid #b5d4f4;border-radius:6px;padding:5px 8px;cursor:pointer;font-size:13px;color:#2563a8;display:flex;align-items:center;gap:4px;font-family:'DM Sans',sans-serif;"
+                      (click)="viewTranscript(f)" aria-label="View transcription">
+                      <mat-icon style="font-size:14px;">search</mat-icon>
+                    </button>
+                  } @else {
+                    <span style="font-size:12px;color:#6b7a90;font-weight:500;">pending</span>
+                  }
+                </td>
                 <td>
                   <div style="display:flex;align-items:center;gap:6px;">
                     <button style="background:none;border:0.5px solid #b5d4f4;border-radius:6px;padding:5px 8px;cursor:pointer;font-size:13px;color:#2563a8;display:flex;align-items:center;gap:4px;font-family:'DM Sans',sans-serif;"
@@ -132,12 +142,48 @@ import { ApiService, AudioFileResponse, PagedResponse } from '../../../core/serv
         </div>
       </div>
     }
+
+    <!-- Transcript popup -->
+    @if (transcriptFile()) {
+      <div style="position:fixed;inset:0;z-index:110;background:rgba(12,22,40,0.55);display:flex;align-items:center;justify-content:center;padding:16px;">
+        <div style="background:#fff;border-radius:12px;width:min(900px,95vw);max-height:85vh;display:flex;flex-direction:column;overflow:hidden;">
+          <div style="padding:16px 20px;border-bottom:0.5px solid #e2e5ea;display:flex;align-items:center;justify-content:space-between;gap:12px;">
+            <div style="min-width:0;">
+              <h3 style="margin:0;font-size:16px;font-weight:600;color:#1a2740;">Transcription</h3>
+              <p style="margin:4px 0 0;font-size:12px;color:#6b7a90;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ transcriptFile()!.originalFilename }}</p>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <button style="background:none;border:0.5px solid #b5d4f4;border-radius:6px;padding:6px 10px;cursor:pointer;font-size:13px;color:#2563a8;display:flex;align-items:center;gap:4px;font-family:'DM Sans',sans-serif;"
+                (click)="copyTranscript()" [disabled]="transcriptLoading() || !transcriptText()">
+                <mat-icon style="font-size:14px;">content_copy</mat-icon>
+                Copy
+              </button>
+              <button style="background:none;border:none;cursor:pointer;color:#6b7a90;display:flex;align-items:center;"
+                (click)="closeTranscript()" aria-label="Close transcription popup">
+                <mat-icon>close</mat-icon>
+              </button>
+            </div>
+          </div>
+          <div style="padding:16px 20px;overflow:auto;">
+            @if (transcriptLoading()) {
+              <div style="font-size:13px;color:#9aa3b0;">Loading transcription…</div>
+            } @else {
+              <textarea
+                readonly
+                [value]="transcriptText()"
+                style="width:100%;min-height:50vh;max-height:58vh;resize:vertical;border:0.5px solid #d9dee7;border-radius:8px;padding:12px;font-size:13px;line-height:1.6;color:#1a2740;font-family:'DM Sans',sans-serif;"></textarea>
+            }
+          </div>
+        </div>
+      </div>
+    }
   `,
 })
-export class FinanceFilesComponent implements OnInit {
+export class FinanceFilesComponent implements OnInit, OnDestroy {
   private api = inject(ApiService);
   private snack = inject(MatSnackBar);
   private currentAudio: HTMLAudioElement | null = null;
+  private refreshTimer: ReturnType<typeof setTimeout> | null = null;
 
   paged = signal<PagedResponse<AudioFileResponse> | null>(null);
   loading = signal(true);
@@ -148,13 +194,29 @@ export class FinanceFilesComponent implements OnInit {
   nowPlaying = signal<AudioFileResponse | null>(null);
   audioTime = signal('—');
   deletingFile = signal<AudioFileResponse | null>(null);
+  transcriptFile = signal<AudioFileResponse | null>(null);
+  transcriptText = signal('');
+  transcriptLoading = signal(false);
 
   files() { return this.paged()?.items ?? []; }
   merchantIds() { return [...new Set(this.files().map(f => f.merchantId))].sort(); }
 
   async ngOnInit(): Promise<void> { await this.load(); }
 
+  ngOnDestroy(): void {
+    if (this.refreshTimer) {
+      clearTimeout(this.refreshTimer);
+      this.refreshTimer = null;
+    }
+    this.stopPlay();
+  }
+
   load(): void {
+    if (this.refreshTimer) {
+      clearTimeout(this.refreshTimer);
+      this.refreshTimer = null;
+    }
+
     this.loading.set(true);
     const [sortField, sortDir] = this.sortBy.split('_');
     this.api.getAllFiles({
@@ -163,9 +225,56 @@ export class FinanceFilesComponent implements OnInit {
       sortDesc: sortDir === 'desc',
       pageSize: 100,
     }).subscribe({
-      next: p => { this.paged.set(p); this.loading.set(false); },
+      next: p => {
+        const search = this.searchTerm.trim().toLowerCase();
+        const items = search
+          ? p.items.filter(f => f.originalFilename.toLowerCase().includes(search))
+          : p.items;
+
+        this.paged.set({ ...p, items, totalCount: items.length });
+        this.loading.set(false);
+
+        const hasPending = items.some(f => f.transcriptionStatus !== 'completed');
+        if (hasPending) {
+          this.refreshTimer = setTimeout(() => this.load(), 8000);
+        }
+      },
       error: () => this.loading.set(false),
     });
+  }
+
+  viewTranscript(f: AudioFileResponse): void {
+    this.transcriptFile.set(f);
+    this.transcriptText.set('');
+    this.transcriptLoading.set(true);
+
+    this.api.getTranscript(f.id).subscribe({
+      next: r => {
+        this.transcriptText.set(r.transcript);
+        this.transcriptLoading.set(false);
+      },
+      error: () => {
+        this.transcriptLoading.set(false);
+        this.snack.open('Transcription is still pending', 'Dismiss', { duration: 3000 });
+        this.closeTranscript();
+        this.load();
+      },
+    });
+  }
+
+  closeTranscript(): void {
+    this.transcriptFile.set(null);
+    this.transcriptText.set('');
+    this.transcriptLoading.set(false);
+  }
+
+  copyTranscript(): void {
+    const text = this.transcriptText();
+    if (!text) return;
+
+    navigator.clipboard.writeText(text)
+      .then(() => this.snack.open('Transcription copied', 'Dismiss', { duration: 2500 }))
+      .catch(() => this.snack.open('Copy failed', 'Dismiss', { duration: 2500 }));
   }
 
   togglePlay(f: AudioFileResponse): void {

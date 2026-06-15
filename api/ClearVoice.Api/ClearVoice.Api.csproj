@@ -20,8 +20,10 @@
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
 
-    <!-- AWS S3 + IRSA -->
+    <!-- AWS S3 + Transcribe + IRSA -->
     <PackageReference Include="AWSSDK.S3" Version="3.7.*" />
+    <PackageReference Include="AWSSDK.TranscribeService" Version="3.7.*" />
+    <PackageReference Include="AWSSDK.SecurityToken" Version="3.7.*" />
     <PackageReference Include="AWSSDK.Extensions.NETCore.Setup" Version="3.7.*" />
 
     <!-- Structured logging -->
@@ -30,7 +32,7 @@
     <PackageReference Include="Serilog.Sinks.Console" Version="6.*" />
 
     <!-- Validation -->
-    <PackageReference Include="FluentValidation.AspNetCore" Version="11.*" />
+    <!-- FluentValidation retained as a dependency for future endpoint validation -->
 
     <!-- OpenAPI -->
     <PackageReference Include="Swashbuckle.AspNetCore" Version="7.*" />

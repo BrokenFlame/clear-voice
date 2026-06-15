@@ -22,6 +22,10 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(x => x.OriginalFilename).HasMaxLength(500).IsRequired();
             e.Property(x => x.StorageKey).HasMaxLength(1000).IsRequired();
             e.Property(x => x.ContentType).HasMaxLength(100).IsRequired();
+            e.Property(x => x.TranscriptionStatus).HasMaxLength(32).IsRequired();
+            e.Property(x => x.TranscriptionError).HasMaxLength(1000);
+            e.Property(x => x.TranscriptionJobName).HasMaxLength(256);
+            e.Property(x => x.TranscriptionText).HasColumnType("text");
 
             // Soft-delete filter — active files only by default
             e.HasQueryFilter(x => x.DeletedAt == null);
@@ -30,6 +34,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.HasIndex(x => x.MerchantId);
             e.HasIndex(x => new { x.MerchantId, x.UploadedAt });
             e.HasIndex(x => x.StorageKey).IsUnique();
+            e.HasIndex(x => x.TranscriptionStatus);
         });
 
         // ── AuditEvent ──────────────────────────────────────────────────────

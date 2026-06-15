@@ -1,11 +1,13 @@
 using Amazon;
 using Amazon.Runtime;
 using Amazon.S3;
+using Amazon.TranscribeService;
 using ClearVoice.Api.Data;
 using ClearVoice.Api.Endpoints;
 using ClearVoice.Api.Models;
 using ClearVoice.Api.Services;
 using ClearVoice.Api.Services.Storage;
+using ClearVoice.Api.Services.Transcription;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using System.Net;
@@ -40,6 +42,10 @@ try
         .GetSection("Storage").Get<StorageOptions>()!;
     var uploadOpts   = builder.Configuration
         .GetSection("Upload").Get<UploadOptions>()!;
+    var transcriptionOpts = builder.Configuration
+        .GetSection("Transcription").Get<TranscriptionOptions>() ?? new TranscriptionOptions();
+    var awsOpts = builder.Configuration
+        .GetSection("Aws").Get<AwsOptions>() ?? new AwsOptions();
     var corsOrigins  = builder.Configuration
         .GetSection("Cors:AllowedOrigins").Get<string[]>()
         ?? ["http://localhost:4200"];
@@ -51,7 +57,9 @@ try
 
     builder.Services.Configure<StorageOptions>(builder.Configuration.GetSection("Storage"));
     builder.Services.Configure<UploadOptions>(builder.Configuration.GetSection("Upload"));
+    builder.Services.Configure<TranscriptionOptions>(builder.Configuration.GetSection("Transcription"));
     builder.Services.AddSingleton(uploadOpts); // also available as plain instance
+    builder.Services.AddSingleton(transcriptionOpts);
 
     // ── CORS ─────────────────────────────────────────────────────────────────
     // Allowed methods are fixed to the set this API actually exposes.
@@ -203,6 +211,47 @@ try
 
     builder.Services.AddSingleton<IStorageProvider, S3StorageProvider>();
 
+    // ── AWS credential resolution (Transcribe and S3 staging) ───────────────────────────
+    // Order: explicit keys in Aws config → standard AWS chain (env vars / ~/.aws / IRSA).
+    // If Aws:RoleArn is set, base credentials are used to call STS AssumeRole first.
+    var awsRegion = RegionEndpoint.GetBySystemName(
+        string.IsNullOrEmpty(awsOpts.Region) ? "eu-west-2" : awsOpts.Region);
+
+    AWSCredentials ResolveAwsCredentials()
+    {
+        AWSCredentials creds;
+        if (!string.IsNullOrEmpty(awsOpts.AccessKeyId) && !string.IsNullOrEmpty(awsOpts.SecretKey))
+        {
+            // Temporary STS credentials (ASIA* prefix) require a session token.
+            // Permanent IAM user keys (AKIA* prefix) do not.
+            creds = !string.IsNullOrEmpty(awsOpts.SessionToken)
+                ? new SessionAWSCredentials(awsOpts.AccessKeyId, awsOpts.SecretKey, awsOpts.SessionToken)
+                : new BasicAWSCredentials(awsOpts.AccessKeyId, awsOpts.SecretKey);
+        }
+        else
+        {
+            creds = FallbackCredentialsFactory.GetCredentials();
+        }
+        if (!string.IsNullOrEmpty(awsOpts.RoleArn))
+            return new AssumeRoleAWSCredentials(creds, awsOpts.RoleArn, "clearvoice-transcribe");
+        return creds;
+    }
+
+    // ── AWS S3 staging client (keyed "aws-s3") ───────────────────────────────────────────
+    // Used to copy files from MinIO to a real AWS S3 bucket so Transcribe can access them.
+    builder.Services.AddKeyedSingleton<IAmazonS3>("aws-s3", (_, _) =>
+        new AmazonS3Client(ResolveAwsCredentials(),
+            new AmazonS3Config { RegionEndpoint = awsRegion }));
+
+    // ── AWS Transcribe ───────────────────────────────────────────────────────────────────
+    builder.Services.AddSingleton<IAmazonTranscribeService>(_ =>
+        new AmazonTranscribeServiceClient(ResolveAwsCredentials(),
+            new AmazonTranscribeServiceConfig { RegionEndpoint = awsRegion }));
+
+    builder.Services.AddHttpClient();
+    builder.Services.AddSingleton<ITranscriptionQueue, TranscriptionQueue>();
+    builder.Services.AddHostedService<TranscriptionWorker>();
+
     // ── Application services ─────────────────────────────────────────────────
     builder.Services.AddScoped<AuditService>();
 
@@ -274,7 +323,7 @@ try
             // Recreate once when required tables are missing so local dev can proceed.
             await db.Database.EnsureCreatedAsync();
 
-            await using var conn = db.Database.GetDbConnection();
+            var conn = db.Database.GetDbConnection();
             await conn.OpenAsync();
             await using var cmd = conn.CreateCommand();
             cmd.CommandText = "select to_regclass('\"AudioFiles\"') is not null";
@@ -290,13 +339,44 @@ try
         }
         else
             await db.Database.MigrateAsync();
+
+        await EnsureAudioFileTranscriptionColumnsAsync(db);
+
+        // ── Re-enqueue any files left pending from a previous run ────────────
+        // The transcription queue is in-memory; a restart loses all queued items.
+        // On startup we query for every non-deleted pending file and re-add them
+        // so a container restart is self-healing.
+        if (transcriptionOpts.Enabled)
+        {
+            var queue = app.Services.GetRequiredService<ITranscriptionQueue>();
+            var pendingIds = await db.AudioFiles
+                .Where(f => f.DeletedAt == null && f.TranscriptionStatus == TranscriptionStatuses.Pending)
+                .Select(f => f.Id)
+                .ToListAsync();
+
+            foreach (var id in pendingIds)
+                queue.Enqueue(id);
+
+            if (pendingIds.Count > 0)
+                Log.Information("Re-enqueued {Count} pending transcription job(s) after startup", pendingIds.Count);
+        }
     }
 
     app.UseSerilogRequestLogging();
-    app.UseCors(policy =>
-        policy.AllowAnyOrigin()
-              .AllowAnyHeader()
-              .AllowAnyMethod());
+
+    // CORS — in development any origin is allowed for convenience.
+    // In production the allowed list is read from Cors:AllowedOrigins (set via Helm values).
+    if (app.Environment.IsDevelopment())
+    {
+        app.UseCors(policy =>
+            policy.AllowAnyOrigin()
+                  .AllowAnyHeader()
+                  .AllowAnyMethod());
+    }
+    else
+    {
+        app.UseCors();
+    }
 
     if (app.Environment.IsDevelopment())
     {
@@ -355,4 +435,18 @@ static int? FindAvailableLocalhostPort(int startPort, int maxAttempts)
     }
 
     return null;
+}
+
+static async Task EnsureAudioFileTranscriptionColumnsAsync(AppDbContext db)
+{
+    const string sql = """
+        ALTER TABLE "AudioFiles" ADD COLUMN IF NOT EXISTS "TranscriptionStatus" character varying(32) NOT NULL DEFAULT 'pending';
+        ALTER TABLE "AudioFiles" ADD COLUMN IF NOT EXISTS "TranscriptionText" text;
+        ALTER TABLE "AudioFiles" ADD COLUMN IF NOT EXISTS "TranscriptionCompletedAt" timestamp with time zone;
+        ALTER TABLE "AudioFiles" ADD COLUMN IF NOT EXISTS "TranscriptionError" character varying(1000);
+        ALTER TABLE "AudioFiles" ADD COLUMN IF NOT EXISTS "TranscriptionJobName" character varying(256);
+        CREATE INDEX IF NOT EXISTS "IX_AudioFiles_TranscriptionStatus" ON "AudioFiles" ("TranscriptionStatus");
+    """;
+
+    await db.Database.ExecuteSqlRawAsync(sql);
 }

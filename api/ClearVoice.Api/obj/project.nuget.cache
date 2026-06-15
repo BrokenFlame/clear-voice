@@ -1,15 +1,14 @@
 {
   "version": 2,
-  "dgSpecHash": "72pm99kWkv4=",
+  "dgSpecHash": "ZgFbWCRzSRI=",
   "success": true,
   "projectFilePath": "/Users/n44845/Documents/clear-voice/api/ClearVoice.Api/ClearVoice.Api.csproj",
   "expectedPackageFiles": [
     "/Users/n44845/.nuget/packages/awssdk.core/3.7.501.1/awssdk.core.3.7.501.1.nupkg.sha512",
     "/Users/n44845/.nuget/packages/awssdk.extensions.netcore.setup/3.7.400.2/awssdk.extensions.netcore.setup.3.7.400.2.nupkg.sha512",
     "/Users/n44845/.nuget/packages/awssdk.s3/3.7.511.8/awssdk.s3.3.7.511.8.nupkg.sha512",
-    "/Users/n44845/.nuget/packages/fluentvalidation/11.11.0/fluentvalidation.11.11.0.nupkg.sha512",
-    "/Users/n44845/.nuget/packages/fluentvalidation.aspnetcore/11.3.1/fluentvalidation.aspnetcore.11.3.1.nupkg.sha512",
-    "/Users/n44845/.nuget/packages/fluentvalidation.dependencyinjectionextensions/11.11.0/fluentvalidation.dependencyinjectionextensions.11.11.0.nupkg.sha512",
+    "/Users/n44845/.nuget/packages/awssdk.securitytoken/3.7.504.50/awssdk.securitytoken.3.7.504.50.nupkg.sha512",
+    "/Users/n44845/.nuget/packages/awssdk.transcribeservice/3.7.503.32/awssdk.transcribeservice.3.7.503.32.nupkg.sha512",
     "/Users/n44845/.nuget/packages/humanizer.core/2.14.1/humanizer.core.2.14.1.nupkg.sha512",
     "/Users/n44845/.nuget/packages/microsoft.aspnetcore.authentication.jwtbearer/9.0.17/microsoft.aspnetcore.authentication.jwtbearer.9.0.17.nupkg.sha512",
     "/Users/n44845/.nuget/packages/microsoft.bcl.asyncinterfaces/7.0.0/microsoft.bcl.asyncinterfaces.7.0.0.nupkg.sha512",

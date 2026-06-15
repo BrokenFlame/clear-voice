@@ -147,9 +147,19 @@ services:
       Storage__S3__ForcePathStyle:           "true"
       # Presigned URLs must point at localhost so the browser can reach them
       Storage__S3__PresignedUrlHostOverride: http://localhost:9100
-      # MinIO credentials via AWS SDK env vars
+      # MinIO credentials (local storage only — not forwarded to Bedrock)
       AWS_ACCESS_KEY_ID:     clearvoice
       AWS_SECRET_ACCESS_KEY: clearvoice_dev_secret
+      # ── AWS credentials (Transcribe + S3 staging) ──────────────────────────
+      # Set these to enable transcription. AKIA* permanent keys are recommended
+      # over temporary ASIA* session tokens for local dev.
+      Aws__Region:        eu-west-2
+      Aws__RoleArn:       ""   # optional: IAM Role ARN to assume
+      Aws__AccessKeyId:   ""
+      Aws__SecretKey:     ""
+      Aws__SessionToken:  ""   # required for ASIA* temp keys
+      Transcription__Enabled: "true"
+      Transcription__StagingBucket: "transcribe-staging-bucker"   # AWS S3 bucket name for staging — required when using MinIO
     ports:
       - "5000:5000"
     depends_on:
