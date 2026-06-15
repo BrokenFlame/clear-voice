@@ -19,6 +19,8 @@ boto3==1.35.0
 pydub==0.25.1
 ffmpeg-python==0.2.0
 
-# ── PyTorch (CPU by default — GPU build handled via Dockerfile build-arg) ─────
-torch==2.3.1
-torchaudio==2.3.1
+# ── PyTorch ───────────────────────────────────────────────────────────────────
+# No version pin — let pip resolve the latest wheel compatible with your Python.
+# pyannote.audio requires torch>=2.0.0; faster-whisper uses ctranslate2 (no torch dep).
+torch
+torchaudio

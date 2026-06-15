@@ -10,16 +10,18 @@
 #
 # GPU build (NVIDIA CUDA 12.1):
 #   docker compose build transcription \
-#     --build-arg TORCH_EXTRA_INDEX=https://download.pytorch.org/whl/cu121
+#     --build-arg TORCH_INDEX_URL=https://download.pytorch.org/whl/cu121
 #
 # Switch CPU → GPU at runtime: set DEVICE=cuda:0 (no rebuild needed if you
-# used the GPU build-arg above).
+# used the GPU TORCH_INDEX_URL above).
 # ─────────────────────────────────────────────────────────────────────────────
 
 # ══ Stage 1: deps ════════════════════════════════════════════════════════════
 FROM python:3.11-slim AS deps
 
-ARG TORCH_EXTRA_INDEX=https://download.pytorch.org/whl/cpu
+# CPU by default. For GPU pass:
+#   --build-arg TORCH_INDEX_URL=https://download.pytorch.org/whl/cu121
+ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cpu
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ffmpeg \
@@ -29,13 +31,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /install
 
-# PyTorch — separate layer so it caches independently of requirements.txt
-# CPU:  https://download.pytorch.org/whl/cpu
-# GPU:  https://download.pytorch.org/whl/cu121
-RUN pip install --no-cache-dir \
-      torch==2.3.1 \
-      torchaudio==2.3.1 \
-      --extra-index-url ${TORCH_EXTRA_INDEX}
+# PyTorch — installed from the official wheel index so the correct CPU or GPU
+# variant is fetched. No version pin: pip picks the latest compatible with
+# Python 3.11. Separate RUN layer so it caches independently of requirements.txt.
+RUN pip install --no-cache-dir torch torchaudio \
+      --index-url ${TORCH_INDEX_URL}
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt

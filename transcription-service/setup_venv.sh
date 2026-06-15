@@ -139,10 +139,9 @@ pip install --quiet --upgrade pip
 echo ""
 echo "Installing PyTorch (CPU build) …"
 echo "  This is ~700 MB — may take a few minutes on first run."
-pip install --quiet \
-  torch==2.3.1 \
-  torchaudio==2.3.1 \
-  --extra-index-url https://download.pytorch.org/whl/cpu
+# Install PyTorch — no version pin so pip picks the right wheel for your Python.
+# pyannote.audio requires torch>=2.0.0; we just need whatever is compatible.
+pip install --quiet torch torchaudio
 echo "✓ PyTorch installed"
 
 # ── Install remaining requirements ────────────────────────────────────────────

@@ -195,7 +195,7 @@ services:
   #
   # GPU build (NVIDIA CUDA 12.1):
   #   docker compose build transcription \
-  #     --build-arg TORCH_EXTRA_INDEX=https://download.pytorch.org/whl/cu121
+  #     --build-arg TORCH_INDEX_URL=https://download.pytorch.org/whl/cu121
   #
   # Switch CPU→GPU at runtime: set DEVICE=cuda:0 (no rebuild needed if PyTorch
   # was already built with CUDA support via the GPU build-arg above).
