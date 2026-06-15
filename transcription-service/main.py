@@ -95,15 +95,9 @@ _diarization_pipeline = None
 if HF_TOKEN or os.environ.get("TRANSFORMERS_OFFLINE", "") == "1":
     try:
         log.info("Loading pyannote speaker diarization pipeline…")
-        # Use huggingface_hub login so from_pretrained() needs no token kwarg.
-        # This avoids the use_auth_token vs token incompatibility across versions.
-        # In Docker (TRANSFORMERS_OFFLINE=1) no network call is made — models
-        # are loaded from the baked-in /app/models/huggingface directory.
-        if HF_TOKEN:
-            from huggingface_hub import login as hf_login
-            hf_login(token=HF_TOKEN, add_to_git_credential=False)
         _diarization_pipeline = Pipeline.from_pretrained(
             "pyannote/speaker-diarization-3.1",
+            use_auth_token=HF_TOKEN if HF_TOKEN else True,
         )
         _diarization_pipeline = _diarization_pipeline.to(torch.device(
             "cpu" if DEVICE == "mps" else DEVICE
