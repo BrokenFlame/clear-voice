@@ -34,3 +34,6 @@ api/ClearVoice.Api/obj/Debug/
 
 # macOS
 .DS_Store
+
+# Transcription service Python venv
+transcription-service/.venv/
