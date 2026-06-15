@@ -1,17 +1,25 @@
 #!/usr/bin/env python3
 """
-download_models.py — run once before `docker compose build transcription`
+download_models.py — downloads model weights into transcription-service/models/
 
-Downloads model weights directly via huggingface_hub — does NOT import
-pyannote.audio or torchaudio, so there are no version compatibility issues.
+Model files are tracked in Git LFS so they can be committed and transferred
+between machines with a simple `git lfs pull`. Run this script only when you
+need to fetch fresh models from Hugging Face (first time, or to update them).
 
-Usage (recommended — via the venv created by setup_venv.sh):
+Normal workflow after cloning the repo on a new machine:
+    git lfs install
+    git lfs pull          ← pulls the committed model binaries, no HF token needed
+
+Only run this script if you need to re-download from Hugging Face:
     cd transcription-service
-    bash setup_venv.sh
+    bash setup_venv.sh    ← creates venv AND runs this script
 
 Or manually from within the activated venv:
     source .venv/bin/activate
     python download_models.py --hf-token <your_token>
+
+Does NOT import pyannote.audio or torchaudio — uses huggingface_hub directly
+so there are no version compatibility issues during download.
 
 What gets downloaded (~3.0 GB total):
     models/whisper/              ~1.5 GB  faster-whisper medium (CTranslate2)

@@ -1,0 +1,26 @@
+# ── Git LFS — large model binary files ───────────────────────────────────────
+# Model weights for the ClearVoice transcription service are stored in Git LFS.
+# This keeps the repository fast to clone while still versioning the binaries.
+#
+# One-time setup on any machine that will push/pull models:
+#   git lfs install
+#   git lfs pull          ← downloads the actual model bytes after cloning
+#
+# Files tracked by LFS (matched anywhere in the repository):
+
+# CTranslate2 / faster-whisper
+transcription-service/models/**/*.bin
+
+# PyTorch checkpoints (pyannote, speechbrain)
+transcription-service/models/**/*.pt
+transcription-service/models/**/*.ckpt
+transcription-service/models/**/*.pth
+
+# SafeTensors format
+transcription-service/models/**/*.safetensors
+
+# ONNX models
+transcription-service/models/**/*.onnx
+
+# ── Normal git — small config/metadata files stay in regular git ──────────────
+# .json, .txt, .yaml, .yml, .md inside models/ are small enough for regular git
