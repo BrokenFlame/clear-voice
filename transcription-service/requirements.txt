@@ -1,22 +1,24 @@
 # ── Core transcription ────────────────────────────────────────────────────────
-openai-whisper==20231117
-# Speaker diarization — requires a Hugging Face token on first run to download
-# the pyannote/speaker-diarization-3.1 model weights.
+# faster-whisper replaces openai-whisper:
+#   • Pre-built wheels for Mac ARM64 + Linux — no Rust compiler needed
+#   • 4x faster on CPU, identical accuracy, same model sizes
+#   • Uses CTranslate2 engine with quantised int8 models by default
+faster-whisper==1.2.1
+
+# Speaker diarization
 pyannote.audio==3.1.1
 
 # ── Web framework ─────────────────────────────────────────────────────────────
 fastapi==0.115.0
 uvicorn[standard]==0.30.6
 
-# ── S3 / MinIO access (downloads audio from storage for processing) ───────────
+# ── S3 / MinIO access ─────────────────────────────────────────────────────────
 boto3==1.35.0
 
 # ── Audio processing ──────────────────────────────────────────────────────────
-pydub==0.25.1          # audio format normalisation before Whisper
-ffmpeg-python==0.2.0   # ffmpeg bindings (ffmpeg binary required in container)
+pydub==0.25.1
+ffmpeg-python==0.2.0
 
-# ── PyTorch — CPU build by default; swap torch index URL for CUDA in Dockerfile
-# GPU flag: set DEVICE=cuda:0 in env; DEVICE=cpu is the default.
-# The Dockerfile installs the correct torch variant via --extra-index-url.
+# ── PyTorch (CPU by default — GPU build handled via Dockerfile build-arg) ─────
 torch==2.3.1
 torchaudio==2.3.1

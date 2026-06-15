@@ -150,7 +150,7 @@ echo ""
 echo "Installing remaining dependencies …"
 # Install from requirements.txt but skip torch/torchaudio (already installed)
 pip install --quiet \
-  openai-whisper==20231117 \
+  faster-whisper==1.2.1 \
   "pyannote.audio==3.1.1" \
   fastapi==0.115.0 \
   "uvicorn[standard]==0.30.6" \

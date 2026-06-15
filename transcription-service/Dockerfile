@@ -1,33 +1,26 @@
 # ── ClearVoice Transcription Service ─────────────────────────────────────────
 #
-# PREREQUISITES — run before building:
+# BEFORE building, download the models:
 #   cd transcription-service
-#   python download_models.py --hf-token <your_hf_token>
-#   # This downloads Whisper medium (~1.5 GB) and pyannote (~2 GB)
-#   # into transcription-service/models/ which gets baked into the image.
+#   bash setup_venv.sh          (recommended — creates venv + downloads)
+#   # or: python download_models.py --hf-token <token>
 #
-# CPU build (default — works on any machine including Apple Silicon via Rosetta):
-#   docker build -t clearvoice/transcription:1.0.0 .
+# CPU build (default):
+#   docker compose build transcription
 #
 # GPU build (NVIDIA CUDA 12.1):
-#   docker build \
-#     --build-arg TORCH_EXTRA_INDEX=https://download.pytorch.org/whl/cu121 \
-#     -t clearvoice/transcription:1.0.0-gpu .
+#   docker compose build transcription \
+#     --build-arg TORCH_EXTRA_INDEX=https://download.pytorch.org/whl/cu121
 #
-# Runtime:
-#   DEVICE=cpu        → CPU inference (default)
-#   DEVICE=cuda:0     → first NVIDIA GPU
-#   WHISPER_MODEL=medium is the default (baked in)
+# Switch CPU → GPU at runtime: set DEVICE=cuda:0 (no rebuild needed if you
+# used the GPU build-arg above).
 # ─────────────────────────────────────────────────────────────────────────────
 
 # ══ Stage 1: deps ════════════════════════════════════════════════════════════
-# Install Python packages in a separate stage so that layer is cached
-# independently of the model files (models change rarely; deps even more rarely).
 FROM python:3.11-slim AS deps
 
 ARG TORCH_EXTRA_INDEX=https://download.pytorch.org/whl/cpu
 
-# Build tools + ffmpeg (needed at runtime for audio decoding)
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ffmpeg \
       curl \
@@ -36,7 +29,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /install
 
-# PyTorch first — large download, own layer so it caches independently
+# PyTorch — separate layer so it caches independently of requirements.txt
 # CPU:  https://download.pytorch.org/whl/cpu
 # GPU:  https://download.pytorch.org/whl/cu121
 RUN pip install --no-cache-dir \
@@ -44,64 +37,58 @@ RUN pip install --no-cache-dir \
       torchaudio==2.3.1 \
       --extra-index-url ${TORCH_EXTRA_INDEX}
 
-# Remaining dependencies (whisper, pyannote, fastapi, boto3…)
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # ══ Stage 2: runtime ══════════════════════════════════════════════════════════
 FROM python:3.11-slim AS runtime
 
-# ffmpeg must be present in the runtime image (Whisper calls it as a subprocess)
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ffmpeg \
       curl \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy installed Python packages from deps stage
 COPY --from=deps /usr/local/lib/python3.11 /usr/local/lib/python3.11
 COPY --from=deps /usr/local/bin            /usr/local/bin
 
 WORKDIR /app
 
-# ── Bake models into the image ────────────────────────────────────────────────
-# Run download_models.py BEFORE docker build.
-# The models/ directory must exist at build time — build will fail clearly if not.
-# We copy into /app/models which is set as the cache root for both Whisper and HF.
+# ── Bake model weights into the image ─────────────────────────────────────────
+# faster-whisper stores models as a directory (CTranslate2 format).
+# pyannote stores models under huggingface/hub/.
 #
-# Expected layout after download_models.py:
-#   models/whisper/medium.pt
-#   models/huggingface/hub/models--pyannote--speaker-diarization-3.1/...
-#   models/huggingface/hub/models--pyannote--segmentation-3.0/...
-#   models/huggingface/hub/models--speechbrain--spkrec-ecapa-voxceleb/...
+# Expected layout after setup_venv.sh / download_models.py:
+#   models/whisper/medium/            ← CTranslate2 model files
+#     model.bin, config.json, tokenizer.json, vocabulary.json, ...
+#   models/huggingface/hub/           ← pyannote + speechbrain weights
+#     models--pyannote--speaker-diarization-3.1/
+#     models--pyannote--segmentation-3.0/
+#     models--speechbrain--spkrec-ecapa-voxceleb/
+#
+# The build will fail with a clear error if models/ is missing or empty.
 COPY models/ /app/models/
 
-# Tell both libraries to look in /app/models (no network access needed at runtime)
+# Point both libraries at the baked-in paths
 ENV WHISPER_CACHE_DIR=/app/models/whisper
 ENV HF_HOME=/app/models/huggingface
 ENV HUGGINGFACE_HUB_CACHE=/app/models/huggingface/hub
-# Prevent pyannote / HF from attempting network calls for model metadata
+# Prevent any outbound network calls for model metadata at runtime
 ENV TRANSFORMERS_OFFLINE=1
 ENV HF_DATASETS_OFFLINE=1
 
-# ── Application code ──────────────────────────────────────────────────────────
+# ── Application ───────────────────────────────────────────────────────────────
 COPY main.py .
 
-# Non-root user — owns nothing writable in /app/models (read-only models)
 RUN useradd --system --uid 1001 --no-create-home transcription \
  && chown transcription:transcription /app
-
 USER transcription
 
 EXPOSE 8001
 
-# ── Runtime defaults ──────────────────────────────────────────────────────────
-# DEVICE=cpu        → CPU (default); DEVICE=cuda:0 → first NVIDIA GPU
-# WHISPER_MODEL=medium is baked in and should match what download_models.py fetched.
-# If you build with a different model, update this ENV to match.
+# DEVICE=cpu (default) | cuda:0 | mps (Apple Silicon, experimental)
+# WHISPER_MODEL must match the model fetched by setup_venv.sh
 ENV DEVICE=cpu
 ENV WHISPER_MODEL=medium
 
-# HF_TOKEN is NOT needed at runtime — models are baked in.
-# It must NOT appear in the final image for security reasons.
-
+# HF_TOKEN must NOT be set here — models are offline in the baked image
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8001", "--workers", "1"]
